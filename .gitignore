@@ -1,0 +1,6 @@
+# Large source archive (extracted frames live in video_frames_1080p/)
+video_frames_1080p.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db
