@@ -145,6 +145,7 @@
     const img = frames[frameIndex];
     if (!img) return;
 
+    const isLight = document.documentElement.dataset.theme === 'light';
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, viewWidth, viewHeight);
 
@@ -155,8 +156,9 @@
     ctx.drawImage(img, dx, dy, drawWidth, drawHeight);
     featherHorizontalEdges(dx, drawWidth);
 
-    // Gentle darkening as content sections scroll over the animated portrait
-    const dimAlpha = 0.24 * smoothstep(0.08, 0.35, progress);
+    // Keep the portrait vivid in both themes; use only a gentle contrast scrim below the hero
+    const maxDim = isLight ? 0.14 : 0.24;
+    const dimAlpha = maxDim * smoothstep(0.08, 0.35, progress);
     if (dimAlpha > 0.005) {
       ctx.fillStyle = `rgba(0, 0, 0, ${dimAlpha.toFixed(3)})`;
       ctx.fillRect(0, 0, viewWidth, viewHeight);
@@ -774,8 +776,106 @@
     revealEls.forEach((el) => observer.observe(el));
   }
 
+  /* -------------------------------------------------------------------------
+     3. Light / Dark Theme Switcher & Radial Transition
+     ------------------------------------------------------------------------- */
+  function setupTheme() {
+    const THEME_KEY = 'rihan-theme';
+    const root = document.documentElement;
+    const toggleBtn = document.getElementById('theme-toggle');
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+    let switching = false;
+
+    function getTheme() {
+      return root.dataset.theme === 'light' ? 'light' : 'dark';
+    }
+
+    function applyTheme(nextTheme, persist) {
+      root.dataset.theme = nextTheme;
+      root.style.colorScheme = nextTheme;
+
+      if (persist) {
+        try {
+          localStorage.setItem(THEME_KEY, nextTheme);
+        } catch {}
+      }
+
+      if (themeMeta) {
+        themeMeta.setAttribute('content', nextTheme === 'light' ? '#fffaf4' : '#050505');
+      }
+
+      if (toggleBtn) {
+        const label = nextTheme === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
+        toggleBtn.setAttribute('aria-label', label);
+        toggleBtn.setAttribute('title', label);
+      }
+
+      needsRedraw = true;
+      renderCurrentState();
+      scheduleLoop();
+    }
+
+    applyTheme(getTheme(), false);
+
+    if (!toggleBtn) return;
+
+    toggleBtn.addEventListener('click', () => {
+      if (switching) return;
+
+      const current = getTheme();
+      const next = current === 'light' ? 'dark' : 'light';
+      const startVT = document.startViewTransition;
+
+      if (!startVT || reducedMotionQuery.matches) {
+        applyTheme(next, true);
+        return;
+      }
+
+      switching = true;
+      toggleBtn.disabled = true;
+      root.classList.add('theme-switching');
+
+      const rect = toggleBtn.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const maxX = Math.max(cx, window.innerWidth - cx);
+      const maxY = Math.max(cy, window.innerHeight - cy);
+      const radius = Math.max(Math.hypot(maxX, maxY), 1);
+
+      const transition = startVT.call(document, () => applyTheme(next, true));
+      const cleanup = () => {
+        switching = false;
+        toggleBtn.disabled = false;
+        root.classList.remove('theme-switching');
+      };
+      const safetyTimer = window.setTimeout(cleanup, 1200);
+
+      transition.ready
+        .then(() => {
+          root.animate(
+            {
+              clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${radius}px at ${cx}px ${cy}px)`],
+            },
+            {
+              duration: 850,
+              easing: 'cubic-bezier(0.35, 0, 0.15, 1)',
+              pseudoElement: '::view-transition-new(root)',
+            }
+          );
+        })
+        .catch(() => {});
+
+      transition.finished.catch(() => {}).then(() => {
+        window.clearTimeout(safetyTimer);
+        cleanup();
+      });
+    });
+  }
+
   async function init() {
     setupNavigation();
+    setupTheme();
     const modal = setupModal();
     setupProjectAndBlogTriggers(modal);
     setupTestimonials();
